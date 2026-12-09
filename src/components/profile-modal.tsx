@@ -13,6 +13,7 @@ import {
     View,
 } from 'react-native';
 import { logDiagnostic } from '../lib/diagnostics';
+import AdminPanel from './admin-panel';
 
 import { supabase } from '../lib/supabase';
 
@@ -37,6 +38,7 @@ export default function ProfileModal({
   const [message, setMessage] = useState('');
   const [profileRole, setProfileRole] = useState<string | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [adminPanelVisible, setAdminPanelVisible] = useState(false);
 useEffect(() => {
   let isActive = true;
 
@@ -179,8 +181,9 @@ useEffect(() => {
   };
 
   return (
+  <>
     <Modal
-      visible={visible}
+      visible={visible && !adminPanelVisible}
       transparent
       animationType="slide"
       onRequestClose={onClose}
@@ -241,7 +244,16 @@ useEffect(() => {
                       {user.email ?? 'Не указана'}
                     </Text>
                   </View>
-
+{profileRole === 'admin' && (
+  <Pressable
+    style={styles.primaryButton}
+    onPress={() => setAdminPanelVisible(true)}
+  >
+    <Text style={styles.primaryButtonText}>
+      Панель администратора
+    </Text>
+  </Pressable>
+)}
                   <Pressable
                     style={styles.primaryButton}
                     onPress={handleSignOut}
@@ -334,7 +346,13 @@ useEffect(() => {
           </View>
         </KeyboardAvoidingView>
       </View>
-    </Modal>
+        </Modal>
+
+    <AdminPanel
+      visible={visible && adminPanelVisible}
+      onClose={() => setAdminPanelVisible(false)}
+    />
+  </>
   );
 }
 
