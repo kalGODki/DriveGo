@@ -17,7 +17,8 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.anonymous.DriveGo"
     },
     "web": {
       "output": "server",
@@ -31,6 +32,15 @@
           "backgroundColor": "#208AEF",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
+        }
+      ],
+      [
+        "expo-yandex-mapkit",
+        {
+          "apiKey": "e3d306df-d476-4643-9b30-16dd10e2c16c",
+          "locale": "ru_RU",
+          "flavor": "lite",
+          "locationWhenInUsePermission": "DriveGo использует геолокацию, чтобы показывать автомобили поблизости."
         }
       ]
     ],

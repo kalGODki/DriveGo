@@ -1,4 +1,4 @@
-
+import { Marker, YandexMapView } from 'expo-yandex-mapkit';
 import { useState } from 'react';
 import {
   Pressable,
@@ -19,6 +19,8 @@ const cars = [
     emoji: '🚘',
     top: '32%',
     left: '18%',
+    latitude: 53.9006,
+    longitude: 27.5590,
   },
   {
     id: 2,
@@ -30,6 +32,8 @@ const cars = [
     emoji: '🚗',
     top: '52%',
     left: '65%',
+    latitude: 53.9040,
+    longitude: 27.5650,
   },
   {
     id: 3,
@@ -41,6 +45,8 @@ const cars = [
     emoji: '🚙',
     top: '72%',
     left: '35%',
+    latitude: 53.8968,
+    longitude: 27.5515,
   },
 ];
 
@@ -75,100 +81,53 @@ export default function HomeScreen() {
         </Text>
       </Pressable>
 
-      {/* MAP */}
-      <View style={styles.map}>
-        {/* Decorative city blocks */}
-        <View style={[styles.block, {
-          top: '12%', left: '8%',
-          width: 100, height: 75
-        }]} />
-
-        <View style={[styles.block, {
-          top: '15%', right: '8%',
-          width: 110, height: 90
-        }]} />
-
-        <View style={[styles.block, {
-          top: '43%', left: '5%',
-          width: 115, height: 80
-        }]} />
-
-        <View style={[styles.block, {
-          top: '45%', right: '5%',
-          width: 95, height: 110
-        }]} />
-
-        <View style={[styles.block, {
-          bottom: '8%', left: '10%',
-          width: 100, height: 75
-        }]} />
-
-        <View style={[styles.block, {
-          bottom: '10%', right: '10%',
-          width: 115, height: 80
-        }]} />
-
-        {/* Streets */}
-        <View style={[styles.road, {
-          top: '36%', left: '-10%',
-          width: '120%', height: 15,
-          transform: [{ rotate: '-15deg' }]
-        }]} />
-
-        <View style={[styles.road, {
-          top: '65%', left: '-10%',
-          width: '120%', height: 12,
-          transform: [{ rotate: '12deg' }]
-        }]} />
-
-        <View style={[styles.road, {
-          top: '-10%', left: '48%',
-          width: 13, height: '120%',
-          transform: [{ rotate: '12deg' }]
-        }]} />
-
-        {/* Map label */}
-        <View style={styles.mapLabel}>
-          <Text style={styles.mapLabelText}>
-            ДОСТУПНЫЕ АВТОМОБИЛИ
+      
+{/* MAP */}
+<View style={styles.map}>
+  <YandexMapView
+    style={StyleSheet.absoluteFill}
+    cameraPosition={{
+      latitude: 53.9006,
+      longitude: 27.5590,
+      zoom: 13,
+    }}
+    scrollGesturesEnabled={true}
+    zoomGesturesEnabled={true}
+    rotateGesturesEnabled={true}
+    tiltGesturesEnabled={true}
+  >
+    {cars.map((car) => (
+      <Marker
+        key={car.id}
+        identifier={String(car.id)}
+        point={{
+          latitude: car.latitude,
+          longitude: car.longitude,
+        }}
+        anchor={{ x: 0.5, y: 0.5 }}
+        onPress={() => setSelectedCar(car)}
+      >
+        <View
+          style={[
+            styles.carMarker,
+            selectedCar.id === car.id && styles.activeMarker,
+          ]}
+        >
+          <Text style={styles.carEmoji}>
+            {car.emoji}
           </Text>
         </View>
+      </Marker>
+    ))}
+  </YandexMapView>
 
-        {/* Car markers */}
-        {cars.map((car) => (
-          <Pressable
-            key={car.id}
-            onPress={() => setSelectedCar(car)}
-            style={[
-              styles.carMarker,
-              {
-                top: car.top,
-                left: car.left,
-              },
-              selectedCar.id === car.id && styles.activeMarker,
-            ]}
-          >
-            <Text style={styles.carEmoji}>
-              {car.emoji}
-            </Text>
-          </Pressable>
-        ))}
+  <View style={styles.mapLabel}>
+    <Text style={styles.mapLabelText}>
+      ДОСТУПНЫЕ АВТОМОБИЛИ
+    </Text>
+  </View>
+</View>
 
-        {/* Location button */}
-        <Pressable style={styles.locationButton}>
-          <Text style={styles.locationIcon}>◎</Text>
-        </Pressable>
-
-        <View style={styles.zoomLabel}>
-          <Text style={styles.zoomText}>+</Text>
-          <Text style={styles.zoomText}>−</Text>
-        </View>
-
-        {/* Current location */}
-        <View style={styles.currentLocation}>
-          <View style={styles.locationDot} />
-        </View>
-      </View>
 
       {/* CAR DETAILS */}
       <View style={styles.bottomCard}>
@@ -309,15 +268,16 @@ const styles = StyleSheet.create({
     color: '#555B52',
   },
   carMarker: {
-    position: 'absolute',
-    width: 49,
-    height: 49,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 17,
-    justifyContent: 'center',
-    alignItems: 'center',
-    elevation: 4,
-  },
+  width: 49,
+  height: 49,
+  backgroundColor: '#FFFFFF',
+  borderRadius: 17,
+  justifyContent: 'center',
+  alignItems: 'center',
+  elevation: 4,
+  borderWidth: 2,
+  borderColor: '#FFFFFF',
+},
   activeMarker: {
     backgroundColor: '#D9F36C',
     borderWidth: 2,
