@@ -1,6 +1,6 @@
 import * as Location from 'expo-location';
 import { Marker, YandexMapView } from 'expo-yandex-mapkit';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -9,51 +9,158 @@ import {
   Text,
   View
 } from 'react-native';
+import DiagnosticsModal from '../components/diagnostics-modal';
+import ProfileModal from '../components/profile-modal';
+import { useAuth } from '../context/AuthContext';
+import { logDiagnostic } from '../lib/diagnostics';
+import { supabase } from '../lib/supabase';
+type Car = {
+  id: string;
+  name: string;
+  category: string;
+  price: string;
+  battery: string;
+  distance: string;
+  emoji: string;
+  latitude: number;
+  longitude: number;
+};
 
-const cars = [
-  {
-    id: 1,
-    name: 'Kia K5',
-    category: 'Комфорт',
-    price: '18 Br/мин',
-    battery: 'Бензин',
-    distance: '350 м',
-    emoji: '🚘',
-    top: '32%',
-    left: '18%',
-    latitude: 53.9006,
-    longitude: 27.5590,
-  },
-  {
-    id: 2,
-    name: 'Volkswagen Polo',
-    category: 'Эконом',
-    price: '12 Br/мин',
-    battery: 'Бензин',
-    distance: '520 м',
-    emoji: '🚗',
-    top: '52%',
-    left: '65%',
-    latitude: 53.9040,
-    longitude: 27.5650,
-  },
-  {
-    id: 3,
-    name: 'Tesla Model 3',
-    category: 'Премиум',
-    price: '35 Br/мин',
-    battery: 'Электро',
-    distance: '780 м',
-    emoji: '🚙',
-    top: '72%',
-    left: '35%',
-    latitude: 53.8968,
-    longitude: 27.5515,
-  },
-];
+type DatabaseCar = {
+  id: string;
+  name: string;
+  category: string;
+  fuel_type: string;
+  price_per_minute: number | string;
+  latitude: number;
+  longitude: number;
+};
 
 export default function HomeScreen() {
-  const [selectedCar, setSelectedCar] = useState(cars[0]);
+  const { user, loading: authLoading } = useAuth();
+
+console.log('HOME AUTH CHECK:', {
+  hasUser: Boolean(user),
+  authLoading,
+});
+  const [cars, setCars] = useState<Car[]>([]);
+  const [selectedCar, setSelectedCar] = useState<Car | null>(null);
+  const [profileVisible, setProfileVisible] = useState(false);
+  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
+  const [loadingCars, setLoadingCars] = useState(true);
+const [carsError, setCarsError] = useState<string | null>(null);
+
+useEffect(() => {
+  let isActive = true;
+
+  const loadCars = async () => {
+    logDiagnostic(
+  'DATABASE',
+  'INFO',
+  'Начинаем загрузку доступных автомобилей'
+);
+    const { data, error } = await supabase
+      .from('cars')
+      .select('id, name, category, fuel_type, price_per_minute, latitude, longitude')
+      .eq('status', 'available');
+console.log('DRIVEGO SUPABASE:', {
+  count: data?.length ?? null,
+  cars: data?.map(car => car.name) ?? null,
+  error: error
+    ? {
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+      }
+    : null,
+});
+    if (!isActive) return;
+
+    if (error) {
+  logDiagnostic(
+    'DATABASE',
+    'ERROR',
+    'Не удалось загрузить автомобили',
+    {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      hint: error.hint,
+    }
+  );
+
+  setCarsError(error.message);
+  setLoadingCars(false);
+  return;
+}
+
+    const loadedCars: Car[] = (data ?? []).map((car: DatabaseCar) => ({
+      id: car.id,
+      name: car.name,
+      category: car.category,
+      price: `${Number(car.price_per_minute)} Br/мин`,
+      battery: car.fuel_type,
+      distance: '—',
+      emoji: car.name.toLowerCase().includes('tesla')
+        ? '🚙'
+        : car.name.toLowerCase().includes('kia')
+          ? '🚘'
+          : '🚗',
+      latitude: Number(car.latitude),
+      longitude: Number(car.longitude),
+    }));
+if (loadedCars.length > 0) {
+  logDiagnostic(
+    'DATABASE',
+    'SUCCESS',
+    'Автомобили успешно загружены',
+    {
+      count: loadedCars.length,
+      cars: loadedCars.map((car) => car.name),
+    }
+  );
+} else {
+  logDiagnostic(
+    'DATABASE',
+    'WARNING',
+    'База данных не вернула доступных автомобилей',
+    { count: 0 }
+  );
+}
+    setCars(loadedCars);
+    if (loadedCars.length > 0) {
+  logDiagnostic(
+    'MAP',
+    'SUCCESS',
+    'Данные маркеров подготовлены',
+    {
+      count: loadedCars.length,
+      cars: loadedCars.map((car) => ({
+        id: car.id,
+        name: car.name,
+        latitude: car.latitude,
+        longitude: car.longitude,
+      })),
+    }
+  );
+} else {
+  logDiagnostic(
+    'MAP',
+    'WARNING',
+    'Нет автомобилей для отображения на карте'
+  );
+}
+    setSelectedCar(loadedCars.length > 0 ? loadedCars[0] : null);
+    setLoadingCars(false);
+  };
+
+  loadCars();
+
+  return () => {
+    isActive = false;
+  };
+}, []);
   const [cameraPosition, setCameraPosition] = useState({
   latitude: 53.9006,
   longitude: 27.5590,
@@ -61,17 +168,36 @@ export default function HomeScreen() {
 
 });
 const centerOnUser = async () => {
+  logDiagnostic(
+    'LOCATION',
+    'INFO',
+    'Запрошено определение местоположения'
+  );
+
   try {
     const { status } =
       await Location.requestForegroundPermissionsAsync();
 
     if (status !== 'granted') {
+      logDiagnostic(
+        'LOCATION',
+        'WARNING',
+        'Пользователь не предоставил доступ к геолокации',
+        { permissionStatus: status }
+      );
+
       Alert.alert(
         'Нет доступа к геолокации',
         'Разреши DriveGo использовать местоположение в настройках телефона.'
       );
       return;
     }
+
+    logDiagnostic(
+      'LOCATION',
+      'SUCCESS',
+      'Доступ к геолокации разрешён'
+    );
 
     const location = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,
@@ -82,7 +208,26 @@ const centerOnUser = async () => {
       longitude: location.coords.longitude,
       zoom: 16,
     });
+
+    logDiagnostic(
+      'LOCATION',
+      'SUCCESS',
+      'Местоположение успешно получено',
+      {
+        accuracy: location.coords.accuracy,
+      }
+    );
   } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : 'Неизвестная ошибка';
+
+    logDiagnostic(
+      'LOCATION',
+      'ERROR',
+      'Не удалось определить местоположение',
+      { message: errorMessage }
+    );
+
     Alert.alert(
       'Ошибка геолокации',
       'Не удалось определить твоё местоположение. Попробуй ещё раз.'
@@ -92,7 +237,16 @@ const centerOnUser = async () => {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
-
+      <DiagnosticsModal
+  visible={diagnosticsVisible}
+  onClose={() => setDiagnosticsVisible(false)}
+/>
+       <ProfileModal
+  visible={profileVisible}
+  onClose={() => setProfileVisible(false)}
+  user={user}
+  authLoading={authLoading}
+/>  
       {/* HEADER */}
       <View style={styles.header}>
         <View>
@@ -104,9 +258,21 @@ const centerOnUser = async () => {
           </Text>
         </View>
 
-        <Pressable style={styles.profileButton}>
-          <Text style={styles.profileIcon}>👤</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+  <Pressable
+    style={styles.profileButton}
+    onPress={() => setDiagnosticsVisible(true)}
+  >
+    <Text style={styles.profileIcon}>🛠️</Text>
+  </Pressable>
+
+  <Pressable
+    style={styles.profileButton}
+    onPress={() => setProfileVisible(true)}
+  >
+    <Text style={styles.profileIcon}>👤</Text>
+  </Pressable>
+</View>
       </View>
 
       {/* SEARCH */}
@@ -123,6 +289,21 @@ const centerOnUser = async () => {
   <YandexMapView
     style={StyleSheet.absoluteFill}
     cameraPosition={cameraPosition}
+      onMapReady={() => {
+    logDiagnostic(
+      'MAP',
+      'SUCCESS',
+      'Яндекс Карта инициализирована'
+    );
+  }}
+  onMapLoaded={({ nativeEvent }) => {
+    logDiagnostic(
+      'MAP',
+      'SUCCESS',
+      'Карта завершила первоначальную загрузку',
+      nativeEvent
+    );
+  }}
     showUserPosition={true}
     scrollGesturesEnabled={true}
     zoomGesturesEnabled={true}
@@ -138,12 +319,24 @@ const centerOnUser = async () => {
           longitude: car.longitude,
         }}
         anchor={{ x: 0.5, y: 0.5 }}
-        onPress={() => setSelectedCar(car)}
+        onPress={() => {
+  setSelectedCar(car);
+
+  logDiagnostic(
+    'MAP',
+    'INFO',
+    'Пользователь выбрал автомобиль на карте',
+    {
+      id: car.id,
+      name: car.name,
+    }
+  );
+}}
       >
         <View
           style={[
             styles.carMarker,
-            selectedCar.id === car.id && styles.activeMarker,
+            selectedCar?.id === car.id && styles.activeMarker,
           ]}
         >
           <Text style={styles.carEmoji}>
@@ -183,7 +376,7 @@ const centerOnUser = async () => {
 
           <View style={styles.distanceBadge}>
             <Text style={styles.distanceText}>
-              {selectedCar.distance}
+              {selectedCar?.distance}
             </Text>
           </View>
         </View>
@@ -191,19 +384,19 @@ const centerOnUser = async () => {
         <View style={styles.carInfo}>
           <View style={styles.carImage}>
             <Text style={styles.carImageEmoji}>
-              {selectedCar.emoji}
+              {selectedCar?.emoji}
             </Text>
           </View>
 
           <View style={styles.carDescription}>
             <Text style={styles.carName}>
-              {selectedCar.name}
+              {selectedCar?.name}
             </Text>
             <Text style={styles.carCategory}>
-              {selectedCar.category} · {selectedCar.battery}
+              {selectedCar?.category} · {selectedCar?.battery}
             </Text>
             <Text style={styles.carPrice}>
-              {selectedCar.price}
+              {selectedCar?.price}
             </Text>
           </View>
         </View>
@@ -429,6 +622,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  headerActions: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 9,
+},
   carImageEmoji: {
     fontSize: 43,
   },
