@@ -1,6 +1,8 @@
+import * as Location from 'expo-location';
 import { Marker, YandexMapView } from 'expo-yandex-mapkit';
 import { useState } from 'react';
 import {
+  Alert,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -52,7 +54,41 @@ const cars = [
 
 export default function HomeScreen() {
   const [selectedCar, setSelectedCar] = useState(cars[0]);
+  const [cameraPosition, setCameraPosition] = useState({
+  latitude: 53.9006,
+  longitude: 27.5590,
+  zoom: 13,
 
+});
+const centerOnUser = async () => {
+  try {
+    const { status } =
+      await Location.requestForegroundPermissionsAsync();
+
+    if (status !== 'granted') {
+      Alert.alert(
+        'Нет доступа к геолокации',
+        'Разреши DriveGo использовать местоположение в настройках телефона.'
+      );
+      return;
+    }
+
+    const location = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    });
+
+    setCameraPosition({
+      latitude: location.coords.latitude,
+      longitude: location.coords.longitude,
+      zoom: 16,
+    });
+  } catch (error) {
+    Alert.alert(
+      'Ошибка геолокации',
+      'Не удалось определить твоё местоположение. Попробуй ещё раз.'
+    );
+  }
+};
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
@@ -86,11 +122,8 @@ export default function HomeScreen() {
 <View style={styles.map}>
   <YandexMapView
     style={StyleSheet.absoluteFill}
-    cameraPosition={{
-      latitude: 53.9006,
-      longitude: 27.5590,
-      zoom: 13,
-    }}
+    cameraPosition={cameraPosition}
+    showUserPosition={true}
     scrollGesturesEnabled={true}
     zoomGesturesEnabled={true}
     rotateGesturesEnabled={true}
@@ -120,7 +153,12 @@ export default function HomeScreen() {
       </Marker>
     ))}
   </YandexMapView>
-
+  <Pressable
+  style={styles.locationButton}
+  onPress={centerOnUser}
+>
+  <Text style={styles.locationIcon}>⌖</Text>
+</Pressable>
   <View style={styles.mapLabel}>
     <Text style={styles.mapLabelText}>
       ДОСТУПНЫЕ АВТОМОБИЛИ
