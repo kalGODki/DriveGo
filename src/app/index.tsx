@@ -3,6 +3,7 @@ import { Marker, YandexMapView } from 'expo-yandex-mapkit';
 import { useEffect, useState } from 'react';
 import {
   Alert,
+  AppState,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -38,13 +39,14 @@ type DatabaseCar = {
 
 export default function HomeScreen() {
   const { user, loading: authLoading } = useAuth();
-
+  const [carsSyncVersion, setCarsSyncVersion] = useState(0);
 console.log('HOME AUTH CHECK:', {
   hasUser: Boolean(user),
   authLoading,
 });
   const [cars, setCars] = useState<Car[]>([]);
   const [selectedCar, setSelectedCar] = useState<Car | null>(null);
+  const [bookingLoading, setBookingLoading] = useState(false);
   const [profileVisible, setProfileVisible] = useState(false);
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const [loadingCars, setLoadingCars] = useState(true);
@@ -160,6 +162,90 @@ if (loadedCars.length > 0) {
   return () => {
     isActive = false;
   };
+}, [carsSyncVersion]);
+useEffect(() => {
+  let isActive = true;
+
+  logDiagnostic(
+    'MAP',
+    'INFO',
+    'Подключаем синхронизацию автопарка'
+  );
+
+  const carsChannel = supabase
+    .channel('cars:map', {
+      config: {
+        private: false,
+      },
+    })
+    .on(
+      'broadcast',
+      { event: 'cars_changed' },
+      () => {
+        if (!isActive) return;
+
+        logDiagnostic(
+          'MAP',
+          'INFO',
+          'Получено уведомление об изменении автопарка'
+        );
+
+        setCarsSyncVersion((value) => value + 1);
+      }
+    )
+    .subscribe((status, err) => {
+      if (!isActive) return;
+
+      if (status === 'SUBSCRIBED') {
+        logDiagnostic(
+          'MAP',
+          'SUCCESS',
+          'Realtime-синхронизация автопарка подключена'
+        );
+
+        // Повторно загружаем машины после подключения,
+        // чтобы не пропустить изменения во время соединения.
+        setCarsSyncVersion((value) => value + 1);
+      } else if (
+        status === 'CHANNEL_ERROR' ||
+        status === 'TIMED_OUT'
+      ) {
+        logDiagnostic(
+          'MAP',
+          'ERROR',
+          'Ошибка подключения Realtime',
+          {
+            status,
+            message: err?.message ?? null,
+          }
+        );
+      }
+    });
+
+  // Обновляем автопарк при возвращении приложения
+  // из фонового режима.
+  const appStateSubscription = AppState.addEventListener(
+    'change',
+    (nextState) => {
+      if (nextState === 'active' && isActive) {
+        logDiagnostic(
+          'MAP',
+          'INFO',
+          'Приложение активно: обновляем автопарк'
+        );
+
+        setCarsSyncVersion((value) => value + 1);
+      }
+    }
+  );
+
+  return () => {
+    isActive = false;
+
+    appStateSubscription.remove();
+
+    void supabase.removeChannel(carsChannel);
+  };
 }, []);
   const [cameraPosition, setCameraPosition] = useState({
   latitude: 53.9006,
@@ -232,6 +318,135 @@ const centerOnUser = async () => {
       'Ошибка геолокации',
       'Не удалось определить твоё местоположение. Попробуй ещё раз.'
     );
+  }
+};
+const handleBookCar = async () => {
+  if (!selectedCar || bookingLoading) return;
+
+  // Проверяем авторизацию
+  if (authLoading) {
+    Alert.alert(
+      'Подождите',
+      'Проверяем авторизацию пользователя.'
+    );
+    return;
+  }
+
+  if (!user) {
+    Alert.alert(
+      'Требуется авторизация',
+      'Для бронирования автомобиля необходимо войти в аккаунт.',
+      [
+        {
+          text: 'Отмена',
+          style: 'cancel',
+        },
+        {
+          text: 'Войти',
+          onPress: () => setProfileVisible(true),
+        },
+      ]
+    );
+    return;
+  }
+
+  const car = selectedCar;
+
+  setBookingLoading(true);
+
+  logDiagnostic(
+    'DATABASE',
+    'INFO',
+    'Пользователь отправляет заявку на бронирование',
+    {
+      carId: car.id,
+      carName: car.name,
+    }
+  );
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'create_booking',
+      {
+        p_car_id: car.id,
+      }
+    );
+
+    if (error) {
+      throw error;
+    }
+
+    const result = data as {
+      action?: string;
+      booking_id?: string;
+      message?: string;
+    } | null;
+
+    if (result?.action !== 'created') {
+      logDiagnostic(
+        'DATABASE',
+        'WARNING',
+        'Бронирование не создано',
+        {
+          carId: car.id,
+          action: result?.action,
+        }
+      );
+
+      Alert.alert(
+        'Не удалось забронировать',
+        result?.message ?? 'Автомобиль сейчас недоступен.'
+      );
+
+      return;
+    }
+
+    // Убираем зарезервированный автомобиль с главной карты
+    const remainingCars = cars.filter(
+      (item) => item.id !== car.id
+    );
+
+    setCars(remainingCars);
+    setSelectedCar(remainingCars[0] ?? null);
+
+    logDiagnostic(
+      'DATABASE',
+      'SUCCESS',
+      'Заявка на бронирование успешно создана',
+      {
+        bookingId: result.booking_id,
+        carId: car.id,
+        carName: car.name,
+      }
+    );
+
+    Alert.alert(
+      'Заявка отправлена!',
+      `Ты отправил заявку на бронирование автомобиля ${car.name}. Ожидай подтверждения.`
+    );
+
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Неизвестная ошибка';
+
+    logDiagnostic(
+      'DATABASE',
+      'ERROR',
+      'Ошибка создания бронирования',
+      {
+        carId: car.id,
+        message,
+      }
+    );
+
+    Alert.alert(
+      'Ошибка бронирования',
+      message
+    );
+  } finally {
+    setBookingLoading(false);
   }
 };
   return (
@@ -401,11 +616,26 @@ const centerOnUser = async () => {
           </View>
         </View>
 
-        <Pressable style={styles.bookButton}>
-          <Text style={styles.bookButtonText}>
-            Забронировать автомобиль
-          </Text>
-        </Pressable>
+        <Pressable
+  style={[
+    styles.bookButton,
+    (!selectedCar || bookingLoading) && { opacity: 0.5 },
+  ]}
+  onPress={handleBookCar}
+  disabled={!selectedCar || bookingLoading}
+>
+  {bookingLoading ? (
+    <Text style={styles.bookButtonText}>
+      Отправляем заявку...
+    </Text>
+  ) : (
+    <Text style={styles.bookButtonText}>
+      {selectedCar
+        ? 'Забронировать автомобиль'
+        : 'Нет доступных автомобилей'}
+    </Text>
+  )}
+</Pressable>
       </View>
     </View>
   );

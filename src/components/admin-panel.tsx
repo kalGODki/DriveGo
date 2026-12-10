@@ -10,6 +10,7 @@ import {
     TextInput,
     View,
 } from 'react-native';
+import AdminBookings from './admin-bookings';
 
 import { logDiagnostic } from '../lib/diagnostics';
 import { supabase } from '../lib/supabase';
@@ -17,7 +18,8 @@ type CarStatus =
   | 'available'
   | 'reserved'
   | 'in_trip'
-  | 'maintenance';
+  | 'maintenance'
+  | 'archived';
 type AdminCar = {
   id: string;
   name: string;
@@ -55,10 +57,12 @@ export default function AdminPanel({
   onClose,
 }: AdminPanelProps) {
   const [cars, setCars] = useState<AdminCar[]>([]);
+  const [showBookings, setShowBookings] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [removingCarId, setRemovingCarId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingCarId, setEditingCarId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -464,6 +468,126 @@ const handleUpdateCar = async () => {
     setSaving(false);
   }
 };
+const confirmRemoveCar = async (car: AdminCar) => {
+  setRemovingCarId(car.id);
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'admin_remove_car',
+      { p_car_id: car.id }
+    );
+
+    if (error) throw error;
+
+    const result = data as {
+      action?: string;
+      message?: string;
+      reason?: string;
+    } | null;
+
+    if (!result?.action) {
+      throw new Error('Сервер вернул неизвестный результат.');
+    }
+
+    if (result.action === 'deleted') {
+      setCars((current) =>
+        current.filter((item) => item.id !== car.id)
+      );
+
+      logDiagnostic(
+        'DATABASE',
+        'SUCCESS',
+        'Автомобиль физически удалён',
+        { id: car.id, name: car.name }
+      );
+
+      Alert.alert('Готово', 'Автомобиль удалён из автопарка.');
+    } else if (result.action === 'archived') {
+      setCars((current) =>
+        current.map((item) =>
+          item.id === car.id
+            ? { ...item, status: 'archived' }
+            : item
+        )
+      );
+
+      logDiagnostic(
+        'DATABASE',
+        'SUCCESS',
+        'Автомобиль архивирован',
+        { id: car.id, name: car.name }
+      );
+
+      Alert.alert(
+        'Автомобиль архивирован',
+        'История бронирований и поездок сохранена. Автомобиль больше не доступен для аренды.'
+      );
+    } else if (result.action === 'blocked') {
+      Alert.alert(
+        'Операция запрещена',
+        result.message ?? 'У автомобиля есть активная аренда.'
+      );
+    } else if (result.action === 'already_archived') {
+      setCars((current) =>
+        current.map((item) =>
+          item.id === car.id
+            ? { ...item, status: 'archived' }
+            : item
+        )
+      );
+
+      Alert.alert(
+        'Информация',
+        'Этот автомобиль уже находится в архиве.'
+      );
+    } else if (result.action === 'not_found') {
+      setCars((current) =>
+        current.filter((item) => item.id !== car.id)
+      );
+
+      Alert.alert(
+        'Автомобиль не найден',
+        'Запись уже отсутствует в базе данных.'
+      );
+    } else {
+      throw new Error(`Неизвестное действие: ${result.action}`);
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Неизвестная ошибка';
+
+    logDiagnostic(
+      'DATABASE',
+      'ERROR',
+      'Не удалось удалить или архивировать автомобиль',
+      { id: car.id, message }
+    );
+
+    Alert.alert('Ошибка', message);
+  } finally {
+    setRemovingCarId(null);
+  }
+};
+
+const askRemoveCar = (car: AdminCar) => {
+  Alert.alert(
+    'Удаление автомобиля',
+    `Что сделать с автомобилем "${car.name}"?\n\nЕсли у него нет истории, он будет удалён. Если история есть — автомобиль будет архивирован.`,
+    [
+      {
+        text: 'Отмена',
+        style: 'cancel',
+      },
+      {
+        text: 'Продолжить',
+        style: 'destructive',
+        onPress: () => {
+          void confirmRemoveCar(car);
+        },
+      },
+    ]
+  );
+};
   return (
     <Modal
       visible={visible}
@@ -492,18 +616,41 @@ const handleUpdateCar = async () => {
         </View>
 
         <View style={styles.titleContainer}>
-          <Text style={styles.title}>Автопарк</Text>
+         <Text style={styles.title}>
+  {showBookings ? 'Бронирования' : 'Автопарк'}
+</Text>
 
           <Text style={styles.description}>
-            Управление автомобилями DriveGo
-          </Text>
+  {showBookings
+    ? 'Управление заявками DriveGo'
+    : 'Управление автомобилями DriveGo'}
+</Text>
         </View>
-
+{showBookings ? (
+  <AdminBookings
+    onBack={() => setShowBookings(false)}
+  />
+) : (
+  <>
+  
         <View style={styles.toolbar}>
   <Text style={styles.count}>
     Всего автомобилей: {cars.length}
   </Text>
-
+{!showBookings && (
+  <Pressable
+    style={styles.bookingsButton}
+    onPress={() => {
+      setShowAddForm(false);
+      setEditingCarId(null);
+      setShowBookings(true);
+    }}
+  >
+    <Text style={styles.bookingsButtonText}>
+      Брони
+    </Text>
+  </Pressable>
+)}
   <View style={styles.toolbarActions}>
     <Pressable
       style={styles.refreshButton}
@@ -832,11 +979,33 @@ const handleUpdateCar = async () => {
     Редактировать автомобиль
   </Text>
 </Pressable>
+{car.status !== 'archived' ? (
+  <Pressable
+    style={styles.deleteButton}
+    onPress={() => askRemoveCar(car)}
+    disabled={removingCarId === car.id}
+  >
+    {removingCarId === car.id ? (
+      <ActivityIndicator color="#B44338" />
+    ) : (
+      <Text style={styles.deleteButtonText}>
+        Удалить / архивировать
+      </Text>
+    )}
+  </Pressable>
+) : (
+  <Text style={styles.archivedText}>
+    Автомобиль находится в архиве
+  </Text>
+)}
                 </View>
               ))
             )}
           </ScrollView>
+          
                 )}
+                </>
+)}
       </View>
     </Modal>
   );
@@ -1182,5 +1351,36 @@ statusOptionText: {
 statusOptionTextActive: {
   color: '#20251A',
   fontWeight: '900',
+},
+deleteButton: {
+  backgroundColor: '#FFF0EE',
+  paddingVertical: 13,
+  borderRadius: 12,
+  alignItems: 'center',
+  marginTop: 9,
+},
+deleteButtonText: {
+  fontSize: 12,
+  fontWeight: '800',
+  color: '#B44338',
+},
+archivedText: {
+  fontSize: 12,
+  fontWeight: '800',
+  color: '#858B82',
+  textAlign: 'center',
+  marginTop: 12,
+},
+bookingsButton: {
+  backgroundColor: '#FFFFFF',
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  borderRadius: 12,
+},
+
+bookingsButtonText: {
+  fontSize: 12,
+  fontWeight: '800',
+  color: '#555D50',
 },
 });
