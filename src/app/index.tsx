@@ -37,6 +37,17 @@ type DatabaseCar = {
   longitude: number;
 };
 
+type UserBooking = {
+  id: string;
+  car_id: string;
+  trip_id?: string;
+  status: 'pending' | 'confirmed' | 'active';
+  car_name: string;
+  category: string;
+  fuel_type: string;
+  price_per_minute: number;
+};
+
 export default function HomeScreen() {
   const { user, loading: authLoading } = useAuth();
   const [carsSyncVersion, setCarsSyncVersion] = useState(0);
@@ -47,10 +58,13 @@ console.log('HOME AUTH CHECK:', {
   const [cars, setCars] = useState<Car[]>([]);
   const [selectedCar, setSelectedCar] = useState<Car | null>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
+  const [currentBooking, setCurrentBooking] = useState<UserBooking | null>(null);
+  const [currentBookingLoading, setCurrentBookingLoading] = useState(false);
   const [profileVisible, setProfileVisible] = useState(false);
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const [loadingCars, setLoadingCars] = useState(true);
-const [carsError, setCarsError] = useState<string | null>(null);
+  const [tripLoading, setTripLoading] = useState(false);
+  const [carsError, setCarsError] = useState<string | null>(null);
 
 useEffect(() => {
   let isActive = true;
@@ -163,6 +177,127 @@ if (loadedCars.length > 0) {
     isActive = false;
   };
 }, [carsSyncVersion]);
+
+useEffect(() => {
+  let isActive = true;
+
+  const loadCurrentBooking = async () => {
+    if (authLoading) return;
+
+    if (!user) {
+      setCurrentBooking(null);
+      return;
+    }
+
+    setCurrentBookingLoading(true);
+
+    try {
+      const { data: bookings, error: bookingError } =
+        await supabase
+          .from('bookings')
+          .select('id, car_id, status, created_at')
+          .eq('user_id', user.id)
+          .in('status', ['pending', 'confirmed', 'active'])
+          .order('created_at', { ascending: false });
+
+      if (bookingError) throw bookingError;
+
+      if (!isActive) return;
+
+      if (!bookings || bookings.length === 0) {
+        setCurrentBooking(null);
+        return;
+      }
+
+      // Приоритет: активная поездка, затем подтверждённая бронь.
+      const booking =
+        bookings.find((item) => item.status === 'active') ??
+        bookings.find((item) => item.status === 'confirmed') ??
+        bookings[0];
+
+      const { data: car, error: carError } = await supabase
+        .from('cars')
+        .select('id, name, category, fuel_type, price_per_minute')
+        .eq('id', booking.car_id)
+        .maybeSingle();
+
+      if (carError) throw carError;
+
+      if (!isActive) return;
+
+      if (!car) {
+        setCurrentBooking(null);
+        return;
+      }
+
+      let tripId: string | undefined;
+
+if (booking.status === 'active') {
+  const { data: trip, error: tripError } = await supabase
+    .from('trips')
+    .select('id')
+    .eq('booking_id', booking.id)
+    .is('ended_at', null)
+    .maybeSingle();
+
+  if (tripError) throw tripError;
+
+  if (!trip) {
+    throw new Error(
+      'Для активного бронирования не найдена активная поездка.'
+    );
+  }
+
+  tripId = trip.id;
+}
+
+if (!isActive) return;
+
+setCurrentBooking({
+  id: booking.id,
+  car_id: booking.car_id,
+  trip_id: tripId,
+  status: booking.status as UserBooking['status'],
+  car_name: car.name,
+  category: car.category,
+  fuel_type: car.fuel_type,
+  price_per_minute: Number(car.price_per_minute),
+});
+
+      logDiagnostic(
+        'DATABASE',
+        'SUCCESS',
+        'Текущее бронирование пользователя загружено',
+        {
+          bookingId: booking.id,
+          status: booking.status,
+          carName: car.name,
+        }
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Неизвестная ошибка';
+
+      logDiagnostic(
+        'DATABASE',
+        'ERROR',
+        'Не удалось загрузить текущее бронирование',
+        { message }
+      );
+    } finally {
+      if (isActive) {
+        setCurrentBookingLoading(false);
+      }
+    }
+  };
+
+  void loadCurrentBooking();
+
+  return () => {
+    isActive = false;
+  };
+}, [user?.id, authLoading]);
+
 useEffect(() => {
   let isActive = true;
 
@@ -449,6 +584,201 @@ const handleBookCar = async () => {
     setBookingLoading(false);
   }
 };
+
+const handleStartTrip = async () => {
+  if (!currentBooking || tripLoading) return;
+
+  if (!user || authLoading) {
+    Alert.alert('Ошибка', 'Необходимо войти в аккаунт.');
+    return;
+  }
+
+  Alert.alert(
+    'Начать поездку?',
+    `Ты собираешься начать поездку на автомобиле ${currentBooking.car_name}.`,
+    [
+      {
+        text: 'Отмена',
+        style: 'cancel',
+      },
+      {
+        text: 'Начать',
+        onPress: async () => {
+          setTripLoading(true);
+
+          try {
+            const { data, error } = await supabase.rpc('start_trip', {
+              p_booking_id: currentBooking.id,
+              p_start_latitude: null,
+              p_start_longitude: null,
+            });
+
+            if (error) throw error;
+
+            const result = data as {
+              action?: string;
+              trip_id?: string;
+              status?: string;
+              price_per_minute?: number;
+              currency?: string;
+            };
+
+            if (result?.action !== 'started') {
+  throw new Error('Не удалось начать поездку.');
+}
+
+if (!result.trip_id) {
+  throw new Error('Сервер не вернул ID начатой поездки.');
+}
+
+setCurrentBooking({
+  ...currentBooking,
+  trip_id: result.trip_id,
+  status: 'active',
+});
+
+            logDiagnostic(
+              'DATABASE',
+              'SUCCESS',
+              'Поездка успешно начата',
+              {
+                tripId: result.trip_id,
+                bookingId: currentBooking.id,
+                carName: currentBooking.car_name,
+              }
+            );
+
+            Alert.alert(
+              'Поездка началась!',
+              `Ты начал поездку на ${currentBooking.car_name}.`
+            );
+
+            setCarsSyncVersion((value) => value + 1);
+          } catch (error) {
+            const message =
+              error instanceof Error
+                ? error.message
+                : 'Неизвестная ошибка';
+
+            logDiagnostic(
+              'DATABASE',
+              'ERROR',
+              'Не удалось начать поездку',
+              { message }
+            );
+
+            Alert.alert('Ошибка запуска поездки', message);
+          } finally {
+            setTripLoading(false);
+          }
+        },
+      },
+    ]
+  );
+};
+
+
+const handleEndTrip = async () => {
+  if (
+    !currentBooking ||
+    currentBooking.status !== 'active' ||
+    !currentBooking.trip_id ||
+    tripLoading
+  ) {
+    return;
+  }
+
+  if (!user || authLoading) {
+    Alert.alert('Ошибка', 'Необходимо войти в аккаунт.');
+    return;
+  }
+
+  Alert.alert(
+    'Завершить поездку?',
+    'Ты действительно хочешь завершить аренду автомобиля?',
+    [
+      {
+        text: 'Продолжить поездку',
+        style: 'cancel',
+      },
+      {
+        text: 'Завершить',
+        style: 'destructive',
+        onPress: async () => {
+          setTripLoading(true);
+
+          try {
+            const { data, error } = await supabase.rpc('end_trip', {
+              p_trip_id: currentBooking.trip_id,
+            });
+
+            if (error) throw error;
+
+            const result = data as {
+              action?: string;
+              trip_id?: string;
+              duration_seconds?: number;
+              billed_minutes?: number;
+              total_price?: number;
+              currency?: string;
+            };
+
+            if (result?.action !== 'completed') {
+              throw new Error('Не удалось завершить поездку.');
+            }
+
+           const durationSeconds = Math.floor(result.duration_seconds ?? 0);
+const minutes = Math.floor(durationSeconds / 60);
+const seconds = durationSeconds % 60;
+            const totalPrice = Number(result.total_price ?? 0);
+            const currency = result.currency ?? 'BYN';
+
+            logDiagnostic(
+              'DATABASE',
+              'SUCCESS',
+              'Поездка успешно завершена',
+              {
+                tripId: result.trip_id,
+                durationSeconds,
+                billedMinutes: result.billed_minutes,
+                totalPrice,
+                currency,
+              }
+            );
+
+            setCurrentBooking(null);
+            setCarsSyncVersion((value) => value + 1);
+
+            Alert.alert(
+              'Поездка завершена!',
+              `Продолжительность: ${minutes} мин. ${seconds} сек.\n` +
+              `Оплачено минут: ${result.billed_minutes ?? 0}\n` +
+              `Итоговая стоимость: ${totalPrice.toFixed(2)} ${currency}`
+            );
+          } catch (error) {
+            const message =
+              error instanceof Error
+                ? error.message
+                : 'Неизвестная ошибка';
+
+            logDiagnostic(
+              'DATABASE',
+              'ERROR',
+              'Не удалось завершить поездку',
+              { message }
+            );
+
+            Alert.alert('Ошибка завершения поездки', message);
+          } finally {
+            setTripLoading(false);
+          }
+        },
+      },
+    ]
+  );
+};
+
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
@@ -579,63 +909,142 @@ const handleBookCar = async () => {
       <View style={styles.bottomCard}>
         <View style={styles.cardHandle} />
 
-        <View style={styles.cardHeader}>
+                <View style={styles.cardHeader}>
           <View>
             <Text style={styles.cardTitle}>
-              Автомобиль рядом
+              {currentBooking
+                ? currentBooking.status === 'active'
+                  ? 'Твоя поездка'
+                  : currentBooking.status === 'confirmed'
+                    ? 'Автомобиль забронирован'
+                    : 'Заявка на бронирование'
+                : 'Автомобиль рядом'}
             </Text>
+
             <Text style={styles.cardSubtitle}>
-              Выбери машину и отправляйся в путь
+              {currentBooking
+                ? 'Информация о твоём автомобиле'
+                : 'Выбери машину и отправляйся в путь'}
             </Text>
           </View>
 
-          <View style={styles.distanceBadge}>
-            <Text style={styles.distanceText}>
-              {selectedCar?.distance}
-            </Text>
-          </View>
+          {!currentBooking && (
+            <View style={styles.distanceBadge}>
+              <Text style={styles.distanceText}>
+                {selectedCar?.distance}
+              </Text>
+            </View>
+          )}
         </View>
 
-        <View style={styles.carInfo}>
-          <View style={styles.carImage}>
-            <Text style={styles.carImageEmoji}>
-              {selectedCar?.emoji}
+        {currentBooking ? (
+          <View style={styles.bookingCard}>
+            <Text style={styles.bookingCarName}>
+              {currentBooking.car_name}
             </Text>
-          </View>
 
-          <View style={styles.carDescription}>
-            <Text style={styles.carName}>
-              {selectedCar?.name}
+            <Text style={styles.bookingDetails}>
+              {currentBooking.category} · {currentBooking.fuel_type}
             </Text>
-            <Text style={styles.carCategory}>
-              {selectedCar?.category} · {selectedCar?.battery}
-            </Text>
-            <Text style={styles.carPrice}>
-              {selectedCar?.price}
-            </Text>
-          </View>
-        </View>
 
-        <Pressable
-  style={[
-    styles.bookButton,
-    (!selectedCar || bookingLoading) && { opacity: 0.5 },
-  ]}
-  onPress={handleBookCar}
-  disabled={!selectedCar || bookingLoading}
->
-  {bookingLoading ? (
-    <Text style={styles.bookButtonText}>
-      Отправляем заявку...
-    </Text>
-  ) : (
-    <Text style={styles.bookButtonText}>
-      {selectedCar
-        ? 'Забронировать автомобиль'
-        : 'Нет доступных автомобилей'}
-    </Text>
-  )}
-</Pressable>
+            <Text style={styles.bookingPrice}>
+              {currentBooking.price_per_minute.toFixed(2)} BYN/мин
+            </Text>
+
+            {currentBooking.status === 'confirmed' ? (
+              <Pressable
+                style={[
+                  styles.bookButton,
+                  tripLoading && { opacity: 0.5 },
+                ]}
+                onPress={handleStartTrip}
+                disabled={tripLoading}
+              >
+                <Text style={styles.bookButtonText}>
+                  {tripLoading
+                    ? 'Запускаем поездку...'
+                    : 'Начать поездку'}
+                </Text>
+              </Pressable>
+            
+            ) : currentBooking.status === 'active' ? (
+              <>
+                <View style={styles.bookingStatus}>
+                  <Text style={styles.bookingStatusText}>
+                    Поездка активна
+                  </Text>
+                </View>
+
+                <Pressable
+                  style={[
+                    styles.bookButton,
+                    (tripLoading || !currentBooking.trip_id) && {
+                      opacity: 0.5,
+                    },
+                  ]}
+                  onPress={handleEndTrip}
+                  disabled={tripLoading || !currentBooking.trip_id}
+                >
+                  <Text style={styles.bookButtonText}>
+                    {tripLoading
+                      ? 'Завершаем поездку...'
+                      : 'Завершить поездку'}
+                  </Text>
+                </Pressable>
+              </>
+            ) : (
+              <View style={styles.bookingStatus}>
+                <Text style={styles.bookingStatusText}>
+                  Ожидай подтверждения администратора
+                </Text>
+              </View>
+            )}
+
+          </View>
+        ) : (
+          <>
+            <View style={styles.carInfo}>
+              <View style={styles.carImage}>
+                <Text style={styles.carImageEmoji}>
+                  {selectedCar?.emoji}
+                </Text>
+              </View>
+
+              <View style={styles.carDescription}>
+                <Text style={styles.carName}>
+                  {selectedCar?.name}
+                </Text>
+
+                <Text style={styles.carCategory}>
+                  {selectedCar?.category} · {selectedCar?.battery}
+                </Text>
+
+                <Text style={styles.carPrice}>
+                  {selectedCar?.price}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              style={[
+                styles.bookButton,
+                (!selectedCar || bookingLoading) && {
+                  opacity: 0.5,
+                },
+              ]}
+              onPress={handleBookCar}
+              disabled={!selectedCar || bookingLoading}
+            >
+              <Text style={styles.bookButtonText}>
+                {bookingLoading
+                  ? 'Отправляем заявку...'
+                  : selectedCar
+                    ? 'Забронировать автомобиль'
+                    : 'Нет доступных автомобилей'}
+              </Text>
+            </Pressable>
+          </>
+        )}
       </View>
     </View>
   );
@@ -892,4 +1301,44 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#20251A',
   },
+  bookingCard: {
+  marginTop: 18,
+  padding: 17,
+  backgroundColor: '#F5F7F0',
+  borderRadius: 18,
+},
+bookingTitle: {
+  fontSize: 13,
+  color: '#777F70',
+  fontWeight: '600',
+},
+bookingCarName: {
+  fontSize: 21,
+  fontWeight: '900',
+  color: '#171A17',
+  marginTop: 8,
+},
+bookingDetails: {
+  fontSize: 13,
+  color: '#858B82',
+  marginTop: 5,
+},
+bookingPrice: {
+  fontSize: 16,
+  fontWeight: '800',
+  color: '#20251A',
+  marginTop: 12,
+  marginBottom: 16,
+},
+bookingStatus: {
+  padding: 13,
+  backgroundColor: '#E8EEDB',
+  borderRadius: 12,
+},
+bookingStatusText: {
+  fontSize: 13,
+  fontWeight: '700',
+  color: '#465137',
+  textAlign: 'center',
+},
 });
