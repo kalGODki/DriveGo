@@ -1,17 +1,22 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Location from 'expo-location';
 import { Marker, YandexMapView } from 'expo-yandex-mapkit';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
+  PanResponder,
   Pressable,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View
 } from 'react-native';
 import DiagnosticsModal from '../components/diagnostics-modal';
 import ProfileModal from '../components/profile-modal';
+import UserBalance from '../components/user-balance';
 import { useAuth } from '../context/AuthContext';
 import { logDiagnostic } from '../lib/diagnostics';
 import { supabase } from '../lib/supabase';
@@ -20,6 +25,7 @@ type Car = {
   name: string;
   category: string;
   price: string;
+  pricePerMinute: number;
   battery: string;
   distance: string;
   emoji: string;
@@ -58,11 +64,74 @@ console.log('HOME AUTH CHECK:', {
   const [cars, setCars] = useState<Car[]>([]);
   const [selectedCar, setSelectedCar] = useState<Car | null>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
+  const swipeDownResponder = useRef(
+  PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gestureState) =>
+      gestureState.dy > 12 &&
+      Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
+
+    onPanResponderRelease: (_, gestureState) => {
+      if (gestureState.dy > 60) {
+        setShowBookingOptions(false);
+        setShowDatePicker(false);
+        setShowTimePicker(false);
+      }
+    },
+  })
+).current;
+  const [bookingStartAt, setBookingStartAt] = useState(() => {
+  const date = new Date();
+  date.setSeconds(0, 0);
+
+  const minutes = date.getMinutes();
+  date.setMinutes(minutes < 30 ? 30 : 60);
+
+  return date;
+});
+
+const [bookingDuration, setBookingDuration] = useState(60);
+const [durationDays, setDurationDays] = useState('0');
+const [durationHours, setDurationHours] = useState('1');
+const [durationMinutes, setDurationMinutes] = useState('0');
+const bookingEndAt = new Date(
+  bookingStartAt.getTime() + bookingDuration * 60 * 1000
+);
+
+const estimatedBookingPrice = selectedCar
+  ? selectedCar.pricePerMinute * bookingDuration
+  : 0;
+const updateCustomDuration = (
+  days: string,
+  hours: string,
+  minutes: string
+) => {
+  setDurationDays(days);
+  setDurationHours(hours);
+  setDurationMinutes(minutes);
+
+  const totalMinutes =
+    (Number(days) * 24 * 60) +
+    (Number(hours) * 60) +
+    Number(minutes);
+
+  if (
+    Number.isFinite(totalMinutes) &&
+    totalMinutes >= 30 &&
+    totalMinutes <= 10080 &&
+    totalMinutes % 30 === 0
+  ) {
+    setBookingDuration(totalMinutes);
+  }
+};  
+const [showDatePicker, setShowDatePicker] = useState(false);
+const [showTimePicker, setShowTimePicker] = useState(false);
+const [showBookingOptions, setShowBookingOptions] = useState(false);
   const [currentBooking, setCurrentBooking] = useState<UserBooking | null>(null);
   const [currentBookingLoading, setCurrentBookingLoading] = useState(false);
   const [profileVisible, setProfileVisible] = useState(false);
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const [loadingCars, setLoadingCars] = useState(true);
+  const [balanceVisible, setBalanceVisible] = useState(false);
   const [tripLoading, setTripLoading] = useState(false);
   const [carsError, setCarsError] = useState<string | null>(null);
 
@@ -116,6 +185,7 @@ console.log('DRIVEGO SUPABASE:', {
       name: car.name,
       category: car.category,
       price: `${Number(car.price_per_minute)} Br/мин`,
+      pricePerMinute: Number(car.price_per_minute),
       battery: car.fuel_type,
       distance: '—',
       emoji: car.name.toLowerCase().includes('tesla')
@@ -501,11 +571,13 @@ const handleBookCar = async () => {
 
   try {
     const { data, error } = await supabase.rpc(
-      'create_booking',
-      {
-        p_car_id: car.id,
-      }
-    );
+  'create_booking',
+  {
+    p_car_id: car.id,
+    p_starts_at: bookingStartAt.toISOString(),
+    p_ends_at: bookingEndAt.toISOString(),
+  }
+);
 
     if (error) {
       throw error;
@@ -536,13 +608,8 @@ const handleBookCar = async () => {
       return;
     }
 
-    // Убираем зарезервированный автомобиль с главной карты
-    const remainingCars = cars.filter(
-      (item) => item.id !== car.id
-    );
-
-    setCars(remainingCars);
-    setSelectedCar(remainingCars[0] ?? null);
+   // Закрываем меню выбора периода
+setShowBookingOptions(false);
 
     logDiagnostic(
       'DATABASE',
@@ -786,6 +853,11 @@ const seconds = durationSeconds % 60;
   visible={diagnosticsVisible}
   onClose={() => setDiagnosticsVisible(false)}
 />
+<UserBalance
+  visible={balanceVisible}
+  onClose={() => setBalanceVisible(false)}
+  userId={user?.id ?? ''}
+/>
        <ProfileModal
   visible={profileVisible}
   onClose={() => setProfileVisible(false)}
@@ -810,7 +882,29 @@ const seconds = durationSeconds % 60;
   >
     <Text style={styles.profileIcon}>🛠️</Text>
   </Pressable>
+<Pressable
+  style={styles.profileButton}
+  onPress={() => {
+    if (!user) {
+      Alert.alert(
+        'Требуется авторизация',
+        'Войди в аккаунт, чтобы посмотреть баланс.',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Войти',
+            onPress: () => setProfileVisible(true),
+          },
+        ]
+      );
+      return;
+    }
 
+    setBalanceVisible(true);
+  }}
+>
+  <Text style={styles.profileIcon}>💳</Text>
+</Pressable>
   <Pressable
     style={styles.profileButton}
     onPress={() => setProfileVisible(true)}
@@ -951,7 +1045,10 @@ const seconds = durationSeconds % 60;
               {currentBooking.price_per_minute.toFixed(2)} BYN/мин
             </Text>
 
+
+
             {currentBooking.status === 'confirmed' ? (
+              
               <Pressable
                 style={[
                   styles.bookButton,
@@ -1024,25 +1121,365 @@ const seconds = durationSeconds % 60;
                 </Text>
               </View>
             </View>
+{showBookingOptions && (
+  <>
+    <View
+      {...swipeDownResponder.panHandlers}
+      style={{
+        alignItems: 'center',
+        paddingVertical: 12,
+        marginTop: 8,
+      }}
+    >
+      <View
+        style={{
+          width: 45,
+          height: 5,
+          borderRadius: 5,
+          backgroundColor: '#C5C5C5',
+        }}
+      />
+      <Text style={{
+        color: '#888',
+        fontSize: 12,
+        marginTop: 6,
+      }}>
+        Смахни вниз, чтобы закрыть
+      </Text>
+    </View>
 
-            <Pressable
-              style={[
-                styles.bookButton,
-                (!selectedCar || bookingLoading) && {
-                  opacity: 0.5,
-                },
-              ]}
-              onPress={handleBookCar}
-              disabled={!selectedCar || bookingLoading}
-            >
-              <Text style={styles.bookButtonText}>
-                {bookingLoading
-                  ? 'Отправляем заявку...'
-                  : selectedCar
-                    ? 'Забронировать автомобиль'
-                    : 'Нет доступных автомобилей'}
-              </Text>
-            </Pressable>
+    <ScrollView
+      style={{ maxHeight: 450, marginTop: 5 }}
+    contentContainerStyle={{ gap: 14, paddingBottom: 10 }}
+    nestedScrollEnabled
+    keyboardShouldPersistTaps="handled"
+    showsVerticalScrollIndicator
+  >
+  <Text style={{ fontSize: 16, fontWeight: '700', color: '#222' }}>
+    Период бронирования
+  </Text>
+
+  <View style={{ flexDirection: 'row', gap: 10 }}>
+    <Pressable
+      onPress={() => setShowDatePicker(true)}
+      style={{
+        flex: 1,
+        padding: 14,
+        backgroundColor: '#f2f2f2',
+        borderRadius: 12,
+      }}
+    >
+      <Text style={{ color: '#777', fontSize: 12 }}>Дата начала</Text>
+      <Text style={{ color: '#222', fontWeight: '600', marginTop: 5 }}>
+        {bookingStartAt.toLocaleDateString('ru-RU')}
+      </Text>
+    </Pressable>
+
+    <Pressable
+      onPress={() => setShowTimePicker(true)}
+      style={{
+        flex: 1,
+        padding: 14,
+        backgroundColor: '#f2f2f2',
+        borderRadius: 12,
+      }}
+    >
+      <Text style={{ color: '#777', fontSize: 12 }}>Время начала</Text>
+      <Text style={{ color: '#222', fontWeight: '600', marginTop: 5 }}>
+        {bookingStartAt.toLocaleTimeString('ru-RU', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}
+      </Text>
+    </Pressable>
+  </View>
+  {showDatePicker && (
+    <DateTimePicker
+      value={bookingStartAt}
+      mode="date"
+      minimumDate={new Date()}
+      onChange={(_, selectedDate) => {
+        setShowDatePicker(false);
+        if (selectedDate) {
+          const updatedDate = new Date(selectedDate);
+          updatedDate.setHours(
+            bookingStartAt.getHours(),
+            bookingStartAt.getMinutes(),
+            0,
+            0
+          );
+          setBookingStartAt(updatedDate);
+        }
+      }}
+    />
+  )}
+
+  {showTimePicker && (
+    <DateTimePicker
+      value={bookingStartAt}
+      mode="time"
+      onChange={(_, selectedTime) => {
+        setShowTimePicker(false);
+        if (selectedTime) {
+          const updatedDate = new Date(bookingStartAt);
+          updatedDate.setHours(
+            selectedTime.getHours(),
+            selectedTime.getMinutes(),
+            0,
+            0
+          );
+          setBookingStartAt(updatedDate);
+        }
+      }}
+    />
+  )}
+
+  <Text style={{ fontSize: 14, fontWeight: '600', color: '#222' }}>
+    Длительность
+  </Text>
+
+  <View style={{
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#f2f2f2',
+    borderRadius: 12,
+    padding: 10,
+  }}>
+    <Pressable
+      onPress={() => setBookingDuration(prev => Math.max(30, prev - 30))}
+      disabled={bookingDuration <= 30}
+      style={{ padding: 10 }}
+    >
+      <Text style={{ fontSize: 24, color: bookingDuration <= 30 ? '#aaa' : '#222' }}>
+        −
+      </Text>
+    </Pressable>
+
+    <Text style={{ fontSize: 16, fontWeight: '700', color: '#222' }}>
+      {bookingDuration < 60
+        ? `${bookingDuration} мин.`
+        : bookingDuration % 60 === 0
+          ? `${bookingDuration / 60} ч.`
+          : `${Math.floor(bookingDuration / 60)} ч. ${bookingDuration % 60} мин.`}
+    </Text>
+
+    <Pressable
+      onPress={() => setBookingDuration(prev => Math.min(10080, prev + 30))}
+      disabled={bookingDuration >= 10080}
+      style={{ padding: 10 }}
+    >
+      <Text style={{ fontSize: 24, color: bookingDuration >= 10080 ? '#aaa' : '#222' }}>
+        +
+      </Text>
+    </Pressable>
+  </View>
+
+  <Text style={{ fontSize: 13, color: '#777' }}>
+    Минимум — 30 минут, максимум — 7 суток. Шаг — 30 минут.
+  </Text>
+<Text style={{ fontSize: 14, fontWeight: '600', color: '#222' }}>
+  Быстрый выбор
+</Text>
+
+<View style={{
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  gap: 8,
+}}>
+  {[
+    { label: '30 мин', value: 30 },
+    { label: '1 час', value: 60 },
+    { label: '2 часа', value: 120 },
+    { label: '4 часа', value: 240 },
+    { label: '8 часов', value: 480 },
+    { label: '12 часов', value: 720 },
+    { label: '1 день', value: 1440 },
+    { label: '2 дня', value: 2880 },
+    { label: '3 дня', value: 4320 },
+    { label: '5 дней', value: 7200 },
+    { label: '7 дней', value: 10080 },
+  ].map((option) => (
+    <Pressable
+      key={option.value}
+      onPress={() => {
+        setBookingDuration(option.value);
+        setDurationDays(String(Math.floor(option.value / 1440)));
+        setDurationHours(String(Math.floor((option.value % 1440) / 60)));
+        setDurationMinutes(String(option.value % 60));
+      }}
+      style={{
+        paddingVertical: 9,
+        paddingHorizontal: 13,
+        borderRadius: 10,
+        backgroundColor: bookingDuration === option.value
+          ? '#16833b'
+          : '#f2f2f2',
+      }}
+    >
+      <Text style={{
+        color: bookingDuration === option.value ? '#fff' : '#333',
+        fontWeight: '600',
+        fontSize: 13,
+      }}>
+        {option.label}
+      </Text>
+    </Pressable>
+  ))}
+</View>
+<Text style={{ fontSize: 14, fontWeight: '600', color: '#222' }}>
+  Или укажи длительность вручную
+</Text>
+
+<View style={{
+  flexDirection: 'row',
+  gap: 10,
+}}>
+  <View style={{ flex: 1 }}>
+    <Text style={{ fontSize: 12, color: '#777', marginBottom: 5 }}>
+      Дни
+    </Text>
+    <TextInput
+      value={durationDays}
+      onChangeText={(value) =>
+        updateCustomDuration(value, durationHours, durationMinutes)
+      }
+      keyboardType="number-pad"
+      placeholder="0"
+      style={{
+        backgroundColor: '#f2f2f2',
+        borderRadius: 10,
+        padding: 12,
+        color: '#222',
+        textAlign: 'center',
+      }}
+    />
+  </View>
+
+  <View style={{ flex: 1 }}>
+    <Text style={{ fontSize: 12, color: '#777', marginBottom: 5 }}>
+      Часы
+    </Text>
+    <TextInput
+      value={durationHours}
+      onChangeText={(value) =>
+        updateCustomDuration(durationDays, value, durationMinutes)
+      }
+      keyboardType="number-pad"
+      placeholder="0"
+      style={{
+        backgroundColor: '#f2f2f2',
+        borderRadius: 10,
+        padding: 12,
+        color: '#222',
+        textAlign: 'center',
+      }}
+    />
+  </View>
+
+  <View style={{ flex: 1 }}>
+    <Text style={{ fontSize: 12, color: '#777', marginBottom: 5 }}>
+      Минуты
+    </Text>
+    <TextInput
+      value={durationMinutes}
+      onChangeText={(value) =>
+        updateCustomDuration(durationDays, durationHours, value)
+      }
+      keyboardType="number-pad"
+      placeholder="0"
+      style={{
+        backgroundColor: '#f2f2f2',
+        borderRadius: 10,
+        padding: 12,
+        color: '#222',
+        textAlign: 'center',
+      }}
+    />
+  </View>
+</View>
+
+<Text style={{ fontSize: 12, color: '#777' }}>
+  Минуты должны быть кратны 30. Общая длительность — от 30 минут до 7 суток.
+</Text>
+
+<View style={{
+  backgroundColor: '#f0f7f1',
+  borderRadius: 12,
+  padding: 14,
+  gap: 10,
+}}>
+  <View style={{
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  }}>
+    <Text style={{ color: '#666', fontSize: 14 }}>
+      Окончание бронирования
+    </Text>
+    <Text style={{ color: '#222', fontWeight: '600' }}>
+      {bookingEndAt.toLocaleDateString('ru-RU')} · {bookingEndAt.toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}
+    </Text>
+  </View>
+
+  <View style={{
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  }}>
+    <Text style={{ color: '#666', fontSize: 14 }}>
+      Предварительная стоимость
+    </Text>
+    <Text style={{ color: '#16833b', fontSize: 18, fontWeight: '700' }}>
+      {estimatedBookingPrice.toFixed(2)} BYN
+    </Text>
+  </View>
+</View>
+
+</ScrollView>
+</>
+)}
+            
+{showBookingOptions ? (
+  <>
+    <Pressable
+      style={[
+        styles.bookButton,
+        (!selectedCar || bookingLoading) && { opacity: 0.5 },
+      ]}
+      onPress={handleBookCar}
+      disabled={!selectedCar || bookingLoading}
+    >
+      <Text style={styles.bookButtonText}>
+        {bookingLoading ? 'Отправляем заявку...' : 'Подтвердить бронирование'}
+      </Text>
+    </Pressable>
+
+    <Pressable
+      onPress={() => setShowBookingOptions(false)}
+      style={{ padding: 12, alignItems: 'center' }}
+    >
+      <Text style={{ color: '#777', fontWeight: '600' }}>
+        Отмена
+      </Text>
+    </Pressable>
+  </>
+) : (
+  <Pressable
+    style={[
+      styles.bookButton,
+      !selectedCar && { opacity: 0.5 },
+    ]}
+    onPress={() => setShowBookingOptions(true)}
+    disabled={!selectedCar}
+  >
+    <Text style={styles.bookButtonText}>
+      Выбрать период бронирования
+    </Text>
+  </Pressable>
+)}
           </>
         )}
       </View>

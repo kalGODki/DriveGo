@@ -1,16 +1,16 @@
 import type { User } from '@supabase/supabase-js';
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { logDiagnostic } from '../lib/diagnostics';
 import AdminPanel from './admin-panel';
@@ -34,6 +34,8 @@ export default function ProfileModal({
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [profileRole, setProfileRole] = useState<string | null>(null);
@@ -98,7 +100,19 @@ useEffect(() => {
       setMessage('Заполни электронную почту и пароль.');
       return;
     }
+    if (mode === 'register') {
+  if (fullName.trim().length < 3) {
+    setMessage('Укажи своё ФИО.');
+    return;
+  }
 
+  const phoneDigits = phone.replace(/\D/g, '');
+
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+    setMessage('Укажи корректный номер телефона.');
+    return;
+  }
+}
     if (password.length < 6) {
       setMessage('Пароль должен содержать не менее 6 символов.');
       return;
@@ -121,26 +135,51 @@ useEffect(() => {
           onClose();
         }
       } else {
-        const { data, error } = await supabase.auth.signUp({
-  email: normalizedEmail,
-  password,
-  options: {
-    emailRedirectTo: 'drivego://auth/callback',
-  },
-});
+  const normalizedName = fullName.trim().replace(/\s+/g, ' ');
+  const normalizedPhone = phone.trim();
 
-        if (error) {
-          setMessage(error.message);
-        } else if (data.session) {
-          setPassword('');
-          onClose();
-        } else {
-          setPassword('');
-          setMessage(
-            'Аккаунт создан! Проверь почту и подтверди регистрацию.'
-          );
-        }
-      }
+  const { data, error } = await supabase.auth.signUp({
+    email: normalizedEmail,
+    password,
+    options: {
+      emailRedirectTo: 'drivego://auth/callback',
+      data: {
+        full_name: normalizedName,
+        phone: normalizedPhone,
+      },
+    },
+  });
+
+  if (error) {
+    setMessage(error.message);
+  } else if (data.session && data.user) {
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .update({
+        full_name: normalizedName,
+        phone: normalizedPhone,
+      })
+      .eq('id', data.user.id);
+
+    setPassword('');
+
+    if (profileError) {
+      setMessage(
+        'Аккаунт создан, но не удалось сохранить ФИО и телефон: ' +
+          profileError.message
+      );
+    } else {
+      setFullName('');
+      setPhone('');
+      onClose();
+    }
+  } else {
+    setPassword('');
+    setMessage(
+      'Аккаунт создан! Проверь почту и подтверди регистрацию. ФИО и телефон переданы при создании аккаунта.'
+    );
+  }
+}
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -155,7 +194,8 @@ useEffect(() => {
   const handleSignOut = async () => {
     setBusy(true);
     setMessage('');
-
+    setFullName('');
+    setPhone('');
     try {
       const { error } = await supabase.auth.signOut();
 
@@ -175,10 +215,12 @@ useEffect(() => {
   };
 
   const switchMode = () => {
-    setMode(mode === 'login' ? 'register' : 'login');
-    setPassword('');
-    setMessage('');
-  };
+  setMode(mode === 'login' ? 'register' : 'login');
+  setPassword('');
+  setFullName('');
+  setPhone('');
+  setMessage('');
+};
 
   return (
   <>
@@ -285,7 +327,29 @@ useEffect(() => {
                       ? 'Войди, чтобы пользоваться арендой автомобилей.'
                       : 'Зарегистрируйся и отправляйся в путь.'}
                   </Text>
+{mode === 'register' && (
+  <>
+    <TextInput
+  style={styles.input}
+  placeholder="ФИО"
+  placeholderTextColor="#999"
+  value={fullName}
+  onChangeText={setFullName}
+  keyboardType="default"
+  autoCapitalize="words"
+  autoCorrect={false}
+/>
 
+    <TextInput
+      style={styles.input}
+      placeholder="Номер телефона"
+      placeholderTextColor="#999"
+      value={phone}
+      onChangeText={setPhone}
+      keyboardType="phone-pad"
+    />
+  </>
+)}
                   <TextInput
                     style={styles.input}
                     placeholder="Электронная почта"

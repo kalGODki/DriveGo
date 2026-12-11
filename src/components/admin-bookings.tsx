@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 
 import { logDiagnostic } from '../lib/diagnostics';
@@ -351,14 +351,14 @@ const askBookingStatusChange = (
   </View>
 
   <View style={styles.toolbarActions}>
-    <Pressable
-      style={styles.backButton}
-      onPress={onBack}
-    >
-      <Text style={styles.backButtonText}>
-        ← Машины
-      </Text>
-    </Pressable>
+   <Pressable
+  style={styles.backButton}
+  onPress={onBack}
+>
+  <Text style={styles.backButtonText}>
+    ← Назад к автопарку
+  </Text>
+</Pressable>
 
     <Pressable
       style={styles.refreshButton}
@@ -371,10 +371,11 @@ const askBookingStatusChange = (
 </View>
 
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filters}
-      >
+  horizontal
+  style={styles.filtersScroll}
+  showsHorizontalScrollIndicator={false}
+  contentContainerStyle={styles.filters}
+>
         {filters.map((filter) => (
           <Pressable
             key={filter.value}
@@ -606,11 +607,11 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   toolbar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: 10,
+  marginBottom: 15,
+},
   count: {
     fontSize: 14,
     fontWeight: '900',
@@ -632,24 +633,39 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#20251A',
   },
-  filters: {
-    gap: 8,
-    paddingBottom: 15,
-  },
-  filterChip: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 11,
-  },
+  filtersScroll: {
+  flexGrow: 0,
+  flexShrink: 0,
+  height: 52,
+  marginBottom: 10,
+},
+
+filters: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+  paddingRight: 12,
+  paddingBottom: 8,
+},
+ filterChip: {
+  backgroundColor: '#FFFFFF',
+  paddingHorizontal: 14,
+  paddingVertical: 10,
+  borderRadius: 11,
+  flexShrink: 0,
+  alignSelf: 'center',
+  minHeight: 38,
+  justifyContent: 'center',
+},
   filterChipActive: {
     backgroundColor: '#D9F36C',
   },
-  filterText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#555D50',
-  },
+ filterText: {
+  fontSize: 11,
+  fontWeight: '700',
+  color: '#555D50',
+  flexShrink: 0,
+},
   filterTextActive: {
     color: '#20251A',
     fontWeight: '900',
@@ -683,14 +699,19 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   statusBadge: {
-    borderRadius: 9,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-  },
-  statusText: {
-    fontSize: 10,
-    fontWeight: '900',
-  },
+  borderRadius: 9,
+  paddingHorizontal: 9,
+  paddingVertical: 7,
+  flexShrink: 0,
+  maxWidth: '48%',
+  alignItems: 'center',
+},
+ statusText: {
+  fontSize: 10,
+  fontWeight: '900',
+  textAlign: 'center',
+  flexShrink: 1,
+},
   divider: {
     height: 1,
     backgroundColor: '#F0F1EE',
@@ -783,16 +804,16 @@ const styles = StyleSheet.create({
 toolbarActions: {
   flexDirection: 'row',
   alignItems: 'center',
-  gap: 7,
+  justifyContent: 'space-between',
+  width: '100%',
 },
 
 backButton: {
-  backgroundColor: '#FFFFFF',
-  paddingHorizontal: 12,
+  backgroundColor: '#F1F3EF',
+  paddingHorizontal: 14,
   paddingVertical: 10,
   borderRadius: 12,
 },
-
 backButtonText: {
   fontSize: 12,
   fontWeight: '800',

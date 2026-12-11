@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
-import AdminBookings from './admin-bookings';
-
 import { logDiagnostic } from '../lib/diagnostics';
 import { supabase } from '../lib/supabase';
+import AdminBalance from './admin-balance';
+import AdminBookings from './admin-bookings';
+import AdminTrips from './admin-trips';
 type CarStatus =
   | 'available'
   | 'reserved'
@@ -58,6 +59,8 @@ export default function AdminPanel({
 }: AdminPanelProps) {
   const [cars, setCars] = useState<AdminCar[]>([]);
   const [showBookings, setShowBookings] = useState(false);
+  const [showTrips, setShowTrips] = useState(false);
+  const [showBalances, setShowBalances] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -617,19 +620,32 @@ const askRemoveCar = (car: AdminCar) => {
 
         <View style={styles.titleContainer}>
          <Text style={styles.title}>
-  {showBookings ? 'Бронирования' : 'Автопарк'}
+  {showBookings
+    ? 'Бронирования'
+    : showTrips
+    ? 'Поездки'
+    : showBalances
+    ? 'Финансы'
+    : 'Автопарк'
+    }
 </Text>
 
-          <Text style={styles.description}>
+<Text style={styles.description}>
   {showBookings
     ? 'Управление заявками DriveGo'
+    : showTrips
+    ? 'История и статистика поездок'
+    : showBalances
+    ? 'Управление балансами пользователей'
     : 'Управление автомобилями DriveGo'}
 </Text>
         </View>
 {showBookings ? (
-  <AdminBookings
-    onBack={() => setShowBookings(false)}
-  />
+  <AdminBookings onBack={() => setShowBookings(false)} />
+) : showTrips ? (
+  <AdminTrips onBack={() => setShowTrips(false)} />
+) : showBalances ? (
+  <AdminBalance onBack={() => setShowBalances(false)} />
 ) : (
   <>
   
@@ -640,17 +656,46 @@ const askRemoveCar = (car: AdminCar) => {
 {!showBookings && (
   <Pressable
     style={styles.bookingsButton}
-    onPress={() => {
-      setShowAddForm(false);
-      setEditingCarId(null);
-      setShowBookings(true);
-    }}
+   onPress={() => {
+  setShowBookings(true);
+  setShowTrips(false);
+  setShowBalances(false);
+  setShowAddForm(false);
+  setEditingCarId(null);
+}}
   >
     <Text style={styles.bookingsButtonText}>
       Брони
     </Text>
   </Pressable>
 )}
+<Pressable
+  style={styles.bookingsButton}
+  onPress={() => {
+    setShowBookings(false);
+    setShowTrips(false);
+    setShowBalances(true);
+    setShowAddForm(false);
+    setEditingCarId(null);
+  }}
+>
+  <Text style={styles.bookingsButtonText}>Финансы</Text>
+</Pressable>
+<Pressable
+  style={styles.bookingsButton}
+  onPress={() => {
+  setShowBookings(false);
+  setShowTrips(true);
+  setShowBalances(false);
+  setShowAddForm(false);
+  setEditingCarId(null);
+}}
+>
+  <Text style={styles.bookingsButtonText}>
+    Поездки
+  </Text>
+</Pressable>
+
   <View style={styles.toolbarActions}>
     <Pressable
       style={styles.refreshButton}
@@ -1066,11 +1111,11 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   toolbar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 17,
-  },
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: 10,
+  marginBottom: 17,
+},
   count: {
     fontSize: 13,
     fontWeight: '700',
@@ -1186,10 +1231,11 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
     toolbarActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+},
   addButton: {
     backgroundColor: '#D9F36C',
     paddingHorizontal: 13,
